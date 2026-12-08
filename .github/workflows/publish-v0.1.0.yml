@@ -1,0 +1,38 @@
+name: Publish v0.1.0
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-v0.1.0.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-v0.1.0
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v0.1.0
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Package and publish the existing tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view v0.1.0 >/dev/null 2>&1; then
+            echo "Release already exists; not modifying it."
+            exit 0
+          fi
+          git archive --format=zip --prefix=Lecture2PDF-v0.1.0/ --output=Lecture2PDF-v0.1.0.zip v0.1.0
+          sha256sum Lecture2PDF-v0.1.0.zip > Lecture2PDF-v0.1.0.zip.sha256
+          gh release create v0.1.0 Lecture2PDF-v0.1.0.zip Lecture2PDF-v0.1.0.zip.sha256 --verify-tag --title "Lecture2PDF v0.1.0" --notes-file RELEASE-NOTES.md
