@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+outputs/
+.pytest_cache/
+
+*.zip
+*.log
+_cache/
+*.mp4
+*.mkv
+*.pdf
+*.part
+.env
+.env.*

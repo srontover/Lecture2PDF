@@ -1,0 +1,6 @@
+numpy>=1.26
+opencv-python-headless>=4.8
+scikit-image>=0.22
+Pillow>=10
+psutil>=5.9
+pypdf>=5

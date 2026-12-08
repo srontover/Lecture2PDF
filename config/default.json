@@ -1,0 +1,15 @@
+{
+  "sample_hz": 0.5,
+  "device": "auto",
+  "pixel_delta": 23,
+  "change_ssim": 0.94,
+  "change_area": 0.007,
+  "local_ssim": 0.982,
+  "local_area": 0.005,
+  "stable_ssim": 0.94,
+  "stable_samples": 2,
+  "duplicate_ssim": 0.975,
+  "duplicate_area": 0.006,
+  "duplicate_hash": 8,
+  "candidate_ssim": 0.85
+}

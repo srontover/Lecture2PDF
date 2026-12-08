@@ -1,0 +1,2 @@
+rapidocr>=3,<4
+onnxruntime>=1.17
