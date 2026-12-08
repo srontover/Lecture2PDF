@@ -48,7 +48,7 @@ def existing_conversion(path, destination, identity):
     config = {**read_json(PDF_CONFIG), "device": "cpu"}
     signature = {"video": identity, "crop": None, "start": 0, "end": None, "config": config,
                  "ocr": "windows" if os.name == "nt" else "rapidocr", "language": "zh-CN",
-                 "version": 9, "review_pdf": True, "guard": "needs_review", "region": "screen", "baseline": "B"}
+                 "version": 10, "review_pdf": True, "guard": "needs_review", "region": "screen", "baseline": "B"}
     # Baseline B does not construct the optional OCR engine. Older batches
     # recorded 'auto' in this field while running the same CPU detector.
     automatic = {**signature, "config": {**config, "device": "auto"}}

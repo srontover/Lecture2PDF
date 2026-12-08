@@ -19,9 +19,9 @@ from pdf_pipeline import TRACK, read_json
 CLASS_TIME = re.compile(r"\b(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?::\d{2})?")
 TEACHER = "-teacher_screen.mp4"
 IMAGE_COLUMNS = ("image", "lesson", "class_start", "title", "page", "video",
-                 "timestamp_seconds", "frame", "reason", "source_image")
+                 "timestamp_seconds", "frame", "quality_status", "reason", "source_image")
 LESSON_COLUMNS = ("lesson", "class_start", "title", "video", "status", "reason",
-                  "pdf", "page_count", "first_course_page")
+                  "quality_status", "pdf", "page_count", "first_course_page")
 
 
 def recordings(path):
@@ -285,6 +285,9 @@ class CourseOutput:
             if outcome in {"needs_review", "no_slide_content"}:
                 row.update(status=outcome, reason=run.get("reason") or outcome)
             if final is not None:
+                quality = {page["frame"]: page for page in
+                           read_json(final / "pdf-quality.json").get("pages", [])}
+                row["quality_status"] = run.get("quality_status")
                 try:
                     pages = sorted(read_rows(final / "pages.json"), key=lambda item: item["page"])
                 except (OSError, ValueError, KeyError, TypeError):
@@ -317,9 +320,11 @@ class CourseOutput:
                         prefix = f"待审核候选/{index:03d}"
                     name = f"{prefix}_{label}_P{item['page']:02d}_{timestamp_name(item['time'])}.png"
                     copy(source, name)
+                    assessment = quality.get(item["frame"], {})
                     image_rows.append(dict(details, image=name, page=item["page"], frame=item["frame"],
                                            timestamp_seconds=item["time"], source_image=str(source.resolve()),
-                                           reason=row["reason"]))
+                                           quality_status=assessment.get("quality_status"),
+                                           reason=assessment.get("quality_reason") or row["reason"]))
 
                 pending = {}
                 rejected = []

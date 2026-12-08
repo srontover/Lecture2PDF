@@ -3,13 +3,15 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
 
 from lecture2pdf.detect import describe
-from lecture2pdf.review_pdf import modal_overlay, preserved_content, toolbar_on, window_rules
+from lecture2pdf.review_pdf import modal_overlay, preserved_content, review_pdf, toolbar_on, window_rules
 from lecture2pdf.video import Sample
 
 
@@ -56,6 +58,39 @@ class ReviewPdfTest(unittest.TestCase):
         cv2.putText(gray, "Tools      File       Save       Settings",(60,29),
                     cv2.FONT_HERSHEY_SIMPLEX,.45,0,1)
         self.assertTrue(window_rules(gray))
+
+    def test_confirmed_pages_admit_mixed_recording_and_keep_uncertain_page(self):
+        pages = []
+        for i in range(5):
+            pixels = self.slide.copy()
+            cv2.rectangle(pixels, (250, 80+i*35), (410, 110+i*35), (40*i, 30, 80), -1)
+            page = describe(Sample(i*30, i*10, pixels))
+            page.start = i*10
+            page.end = page.start + (60 if i == 4 else 5)
+            pages.append(page)
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("lecture2pdf.review_pdf.assess_page",
+                  side_effect=lambda p: ("needs_review", "application_chrome") if p is pages[-1]
+                  else ("confirmed", "slide_canvas")),
+            patch("lecture2pdf.review_pdf.recording_evidence", return_value={"source_supported": False}),
+        ):
+            video = SimpleNamespace(indices=range(150), cache=Path(directory))
+            result = review_pdf(pages, video)
+        self.assertTrue(result.evidence["confirmed"])
+        self.assertFalse(result.evidence["source_supported"])
+        self.assertLess(result.evidence["supported_seconds_capped"], .72*result.evidence["eligible_seconds_capped"])
+        self.assertEqual(result.page_quality[-1]["quality_status"], "needs_review")
+        self.assertEqual(result.page_quality[-1]["page"], len(result.pages))
+
+    def test_final_candidate_at_reported_boundary_needs_no_later_probe(self):
+        page = describe(Sample(120, 4.8, self.slide))
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "lecture2pdf.review_pdf.recording_evidence", return_value={"source_supported": False}
+        ):
+            video = SimpleNamespace(indices=range(120), cache=Path(directory))
+            result = review_pdf([page], video)
+        self.assertEqual([p.sample.frame for p in result.pages], [120])
 
     def test_batch_keeps_running_with_failure_blank_and_uncertain_input(self):
         project = Path(__file__).resolve().parents[1]

@@ -117,7 +117,8 @@ def extract(path, output, arguments, settings, entry=None):
         output.mkdir(exist_ok=True)
     based_on = {"video": video_key(path), "crop": crop, "start": arguments.start,
                 "end": arguments.end, "config": settings, "ocr": arguments.ocr,
-                "language": arguments.language, "version": 9, "review_pdf": arguments.auto_slides,
+                "language": arguments.language, "version": 10 if arguments.auto_slides else 9,
+                "review_pdf": arguments.auto_slides,
                 "guard": status, "region": region}
     outcomes = {}
     remaining = []
@@ -135,6 +136,7 @@ def extract(path, output, arguments, settings, entry=None):
             if (existing.get("signature") == signature and existing.get("status") == "complete"
                     and all((destination / filename).is_file() for filename in required)):
                 outcomes[name] = {"status": existing["lecture_outcome"], "reason": existing["reason"],
+                                  "quality_status": existing.get("quality_status"),
                                   "pdf": (destination / "slides.pdf").relative_to(root).as_posix()
                                   if existing.get("pdf") else None}
                 print(f"{name}: already complete", flush=True)
@@ -207,29 +209,35 @@ def extract(path, output, arguments, settings, entry=None):
                     )
                     admitted = status == "confirmed"
                     run_reason = reason
+                    quality_status = None
                     if arguments.auto_slides:
                         progress.report("review", pages=len(pages))
                         result = review_pdf(pages, video, settings)
-                        write_json(destination / "pdf-quality.json",
-                                   {"candidates": len(pages), "evidence": result.evidence, "actions": result.actions})
+                        review_count = sum(row["quality_status"] == "needs_review" for row in result.page_quality)
+                        quality_status = "needs_review" if review_count else "confirmed"
+                        write_json(destination / "pdf-quality.json", {
+                            "candidates": len(pages), "evidence": result.evidence, "actions": result.actions,
+                            "quality_status": quality_status, "review_pages": review_count, "pages": result.page_quality,
+                        })
+                        pages = result.pages
+                        for row in duplicates:
+                            row["same_as_candidate"] = row.pop("same_as_output")
+                        write_json(destination / "candidate-review.json", review)
+                        review = []
                         if admitted or result.evidence["confirmed"]:
                             admitted = True
                             run_reason = reason if status == "confirmed" else "sustained_slide_canvases"
-                            pages = result.pages
-                            for row in duplicates:
-                                row["same_as_candidate"] = row.pop("same_as_output")
-                            write_json(destination / "candidate-review.json", review)
-                            review = []
                     make_pdf = admitted and bool(pages)
                     if admitted and not pages:
                         run_reason = "no_valid_pages"
                     progress.report("export", pages=len(pages))
                     export(video, pages, duplicates, review, destination, make_pdf=make_pdf)
                 outcome = "successful" if make_pdf else "needs_review"
-                outcomes[name] = {"status": outcome, "reason": run_reason,
+                outcomes[name] = {"status": outcome, "reason": run_reason, "quality_status": quality_status,
                                   "pdf": (destination / "slides.pdf").relative_to(root).as_posix() if make_pdf else None}
                 write_json(manifest, {"status": "complete", "signature": signature, "pages": len(pages),
                            "lecture_outcome": outcome, "reason": run_reason, "pdf": make_pdf,
+                           "quality_status": quality_status,
                            "duplicates_suppressed": len(duplicates), "review_candidates": len(review),
                            "decoding_device": "cpu", "ocr_device": engine.actual_device if engine else None,
                            "fallback": engine.fallback if engine else None, "resources": usage})

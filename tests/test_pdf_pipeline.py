@@ -138,7 +138,7 @@ class PdfPipelineTest(unittest.TestCase):
         pdf = historical / "slides.pdf"
         pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
         signature = {"video": video_key(video), "config": {**read_json(PDF_CONFIG), "device": "auto"},
-                     "start": 0, "end": None, "crop": None, "review_pdf": True, "version": 9,
+                     "start": 0, "end": None, "crop": None, "review_pdf": True, "version": 10,
                      "guard": "needs_review", "region": "screen", "baseline": "B",
                      "language": "zh-CN", "ocr": "windows" if os.name == "nt" else "rapidocr"}
         write_json(historical / "run.json",

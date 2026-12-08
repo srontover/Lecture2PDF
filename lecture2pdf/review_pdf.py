@@ -17,6 +17,7 @@ class QualityResult:
     pages: list
     actions: list
     evidence: dict
+    page_quality: list
 
 
 def edges(gray):
@@ -88,6 +89,120 @@ def shared_desktop_band(page, band, references):
                 and np.mean(cv2.absdiff(page.gray[:-band.shape[0]],other.gray[:-band.shape[0]]) > 40) > .45):
             return True
     return False
+
+
+def aligned_icons(pixels, *, minimum, columns):
+    """Find small colored controls repeated down a narrow column."""
+    h, w = pixels.shape[:2]
+    chroma = pixels.max(axis=2) - pixels.min(axis=2)
+    _, _, boxes, _ = cv2.connectedComponentsWithStats(cv2.inRange(chroma, 36, 255))
+    icons = [box for box in boxes[1:] if 2 <= box[2] <= 13 and 2 <= box[3] <= 13
+             and box[4] >= 5 and h*.08 < box[1] < h*.89 and box[0] < w*.65]
+    groups = []
+    for x, y, *_ in icons:
+        group = next((ys for left, ys in groups if abs(left-x) <= 2), None)
+        if group is None:
+            group = []
+            groups.append((x, group))
+        if not group or min(abs(y-prior) for prior in group) >= 4:
+            group.append(y)
+    return sum(len(ys) >= minimum and max(ys)-min(ys) > h*.14 for _, ys in groups) >= columns
+
+
+def file_list_surface(gray):
+    h, w = gray.shape
+    header = gray[:max(4,h//24), w//8:7*w//8]
+    body = gray[h//5:4*h//5, w//3:9*w//10]
+    return (header > 210).mean() > .64 and (body > 222).mean() > .55
+
+
+def non_teaching_shell(page, band, references):
+    """Require positive desktop or file-list geometry before dropping content."""
+    if band is None:
+        return None
+    gray, pixels = page.gray, page.sample.pixels
+    h, w = gray.shape
+    # Wallpaper can be colorful slide art too. Require an icon grid in addition
+    # to the bottom taskbar and broad saturated background.
+    chroma = pixels.max(axis=2) - pixels.min(axis=2)
+    if (np.mean(chroma[h//8:7*h//8, w//5:4*w//5] > 80) > .45 and not canvas(gray)
+            and shared_desktop_band(page, band, references)):
+        return "desktop_wallpaper"
+    # File lists pair tightly aligned colored icons down the navigation pane
+    # with a light pane and a vertical split. Code and document editors can
+    # have multiple panes but lack this dense run of navigation icons.
+    interior = gray[h//7:5*h//6, :w//3]
+    dividers = (cv2.absdiff(interior[:, 1:], interior[:, :-1]) > 5).mean(axis=0)
+    if (file_list_surface(gray) and np.max(dividers, initial=0) > .85
+            and aligned_icons(pixels[:, :w//3], minimum=7, columns=1)
+            and not presentation_inset(gray)):
+        return "file_browser"
+    surround = gray[h//4:3*h//4, np.r_[w//8:13*w//40, 5*w//8:7*w//8]]
+    histogram = np.bincount(surround.ravel() // 8, minlength=32)
+    background = int(histogram.argmax()) * 8
+    if 200 <= background <= 232 and histogram.max() > .78*surround.size and not presentation_inset(gray):
+        _, _, boxes, _ = cv2.connectedComponentsWithStats(cv2.inRange(gray, background+5, 255))
+        if any(.20*w < ww < .44*w and .10*h < hh < .30*h and area > .65*ww*hh
+               and x < w/2 < x+ww and y < h/2 < y+hh
+               for x, y, ww, hh, area in boxes[1:]):
+            return "dialog_over_empty_application"
+    if np.mean(chroma > 36) > .18 and not presentation_inset(gray):
+        detected, corners = cv2.QRCodeDetector().detect(gray)
+        if detected:
+            x, y, width, height = cv2.boundingRect(corners)
+            if .30*w < width < .52*w and .36*h < height < .65*h and x < .30*w:
+                return "qr_prompt_in_application"
+    return None
+
+
+def same_non_teaching_surface(page, band, references):
+    """Use chrome learned from clear shell frames of this recording."""
+    if band is None or presentation_inset(page.gray):
+        return None
+    gray = page.gray
+    h, w = gray.shape
+    for other, reason in references:
+        delta = cv2.absdiff(gray, other.gray)
+        if reason == "desktop_wallpaper":
+            edges = delta[h//8:7*h//8, np.r_[:w//8, 7*w//8:w]]
+            if (edges < 16).mean() > .92:
+                return "desktop_window"
+        elif reason == "file_browser":
+            header = delta[h//48:h//9, w//8:7*w//8]
+            gutter = delta[h//7:5*h//6, w//16:w//4]
+            if ((header < 14).mean() > .94 and (gutter < 14).mean() > .69
+                    and file_list_surface(gray)):
+                return "file_browser"
+        elif reason == "qr_prompt_in_application" and (delta < 22).mean() > .87:
+            return reason
+    return None
+
+
+def presentation_inset(gray):
+    """Look for a large readable canvas paired with a stack of slide previews."""
+    h, w = gray.shape
+    _, _, boxes, _ = cv2.connectedComponentsWithStats(cv2.inRange(gray, 237, 255))
+    previews = [box for box in boxes[1:] if .055*w < box[2] < .16*w and .04*h < box[3] < .16*h
+                and box[0] < .13*w and .18*h < box[1] < .91*h and 1.0 < box[2]/box[3] < 2.1]
+    if not any(sum(abs(x-other[0]) <= .02*w and abs(width-other[2]) <= .02*w
+                   for other in previews) >= 3 for x, _, width, _, _ in previews):
+        return False
+    for x, y, width, height, _ in boxes[1:]:
+        if (.42*w < width < .88*w and .25*h < height < .80*h
+                and .13*w < x < .38*w and .16*h < y < .52*h
+                and canvas(gray[y:y+height, x:x+width])):
+            return True
+    return False
+
+
+def assess_page(page):
+    if presentation_inset(page.gray):
+        return "needs_review", "presentation_in_application"
+    if icon_band(page) is not None or window_rules(page.gray):
+        return "needs_review", "application_chrome"
+    if canvas(page.gray):
+        return "confirmed", "slide_canvas"
+    return "needs_review", "visual_content_unconfirmed"
 
 
 def modal_overlay(gray, background):
@@ -262,16 +377,18 @@ def recording_evidence(video):
 def review_pdf(pages, video, settings=None):
     clean, actions = [], []
     desktop = [(p,icon_band(p)) for p in pages]
+    shells = {p.sample.frame: non_teaching_shell(p, band, desktop) for p, band in desktop}
+    shell_references = [(p, shells[p.sample.frame]) for p, _ in desktop if shells[p.sample.frame]]
     for i,(page,band) in enumerate(desktop):
         nearby = pages[max(0,i-4):i] + pages[i+1:i+5]
         if visibly_empty(page.sample):
             reason = "blank"
         elif any(modal_overlay(page.gray, other.gray) for other in nearby):
             reason = "modal_over_known_slide"
-        elif shared_desktop_band(page, band, desktop):
-            reason = "shared_desktop_taskbar"
         elif scaled_slide_in_window(page.gray, nearby):
             reason = "inset_copy_in_editor"
+        elif (shell := shells[page.sample.frame] or same_non_teaching_surface(page, band, shell_references)):
+            reason = shell
         else:
             # Try only if the corner resembles a toolbar difference against a
             # nearby page or the candidate contains a flat corner band.
@@ -306,10 +423,13 @@ def review_pdf(pages, video, settings=None):
 
     # A final answer can be visible on just one sampled frame. Validate the
     # native-frame plateau before replacing a readable page with that answer.
-    boundaries = [p.sample.frame for p in pages] + [video.indices.stop]
+    boundaries = sorted({p.sample.frame for p in pages} | {video.indices.stop})
     probes = {}
     for index, page in enumerate(kept):
-        limit = boundaries[bisect_right(boundaries, page.sample.frame)]
+        next_boundary = bisect_right(boundaries, page.sample.frame)
+        if next_boundary == len(boundaries):
+            continue
+        limit = min(boundaries[next_boundary], video.indices.stop)
         for later in cached_neighbors(video,page,limit,allow_single=True):
             if not preserved_content(page,later):
                 continue
@@ -328,15 +448,33 @@ def review_pdf(pages, video, settings=None):
             later.start, later.end = prior.start, prior.end
             kept[index] = later
 
-    supported = [p for p in clean if canvas(p.gray) and icon_band(p) is None and p.end-p.start >= 2]
+    quality = []
+    for number, page in enumerate(kept, 1):
+        status, reason = assess_page(page)
+        quality.append({"page": number, "frame": page.sample.frame, "time": page.sample.time,
+                        "quality_status": status, "quality_reason": reason})
+    assessed = [(p, assess_page(p)) for p in clean]
+    supported = [p for p, (status, _) in assessed if status == "confirmed" and p.end-p.start >= 2]
+    insets = [p for p, (_, reason) in assessed if reason == "presentation_in_application" and p.end-p.start >= 1]
     total = sum(min(max(0,p.end-p.start),60) for p in clean)
     distinct = len({bytes(p.hash) for p in supported})
     unresolved = sum(icon_band(p) is not None for p in kept)
     support = sum(min(p.end-p.start,60) for p in supported)
+    inset_distinct = len({bytes(p.hash) for p in insets})
+    inset_support = sum(min(p.end-p.start, 60) for p in insets)
     source_evidence = recording_evidence(video)
+    # Positive page evidence admits a mixed recording. Recording-wide ratios
+    # and unresolved pages are diagnostics, never vetoes.
     evidence = {**source_evidence, "distinct_sustained_canvases":distinct,
                 "unresolved_desktop_candidates": unresolved,
                 "supported_seconds_capped":round(support,3),
                 "eligible_seconds_capped":round(total,3),
-                "confirmed":distinct>=3 and support>=12 and support>=.72*total and unresolved==0 and source_evidence["source_supported"]}
-    return QualityResult(kept,actions,evidence)
+                "distinct_sustained_presentation_insets": inset_distinct,
+                "confirmed": (
+                    distinct >= 3 and support >= 12
+                    and any(row["quality_status"] == "confirmed" for row in quality)
+                ) or (
+                    inset_distinct >= 3 and inset_support >= 6
+                    and any(row["quality_reason"] == "presentation_in_application" for row in quality)
+                )}
+    return QualityResult(kept, actions, evidence, quality)
