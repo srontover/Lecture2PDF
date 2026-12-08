@@ -29,10 +29,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if gh release view v0.1.0 >/dev/null 2>&1; then
-            echo "Release already exists; not modifying it."
-            exit 0
-          fi
           git archive --format=zip --prefix=Lecture2PDF-v0.1.0/ --output=Lecture2PDF-v0.1.0.zip v0.1.0
           sha256sum Lecture2PDF-v0.1.0.zip > Lecture2PDF-v0.1.0.zip.sha256
-          gh release create v0.1.0 Lecture2PDF-v0.1.0.zip Lecture2PDF-v0.1.0.zip.sha256 --verify-tag --title "Lecture2PDF v0.1.0" --notes-file RELEASE-NOTES.md
+          if gh release view v0.1.0 --json isDraft,assets > release-state.json 2>/dev/null; then
+            if [ "$(jq -r .isDraft release-state.json)" = true ]; then
+              for asset in Lecture2PDF-v0.1.0.zip Lecture2PDF-v0.1.0.zip.sha256; do
+                if ! jq -e --arg asset "$asset" '.assets | any(.name == $asset)' release-state.json >/dev/null; then
+                  gh release upload v0.1.0 "$asset"
+                fi
+              done
+              gh release edit v0.1.0 --draft=false --latest
+            fi
+          else
+            gh release create v0.1.0 Lecture2PDF-v0.1.0.zip Lecture2PDF-v0.1.0.zip.sha256 --verify-tag --title "Lecture2PDF v0.1.0" --notes-file RELEASE-NOTES.md --latest
+          fi
+          gh release view v0.1.0 --json isDraft,url,assets --jq '{isDraft,url,assets:[.assets[].name]}'
+          test "$(gh release view v0.1.0 --json isDraft --jq .isDraft)" = false
